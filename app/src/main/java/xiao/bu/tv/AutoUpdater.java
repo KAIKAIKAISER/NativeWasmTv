@@ -54,8 +54,8 @@ final class AutoUpdater {
     });}
     private volatile boolean importantChecking;
     private volatile boolean liteChecking;
-    private volatile String liteState = "idle";
-    private volatile String liteMessage = "点击检查更新";
+    private volatile String liteState = "disabled";
+    private volatile String liteMessage = "";
     private volatile int liteVersionCode;
     private volatile String liteVersionName = "";
     private volatile boolean liteArchitectureUpgrade;
@@ -77,8 +77,7 @@ final class AutoUpdater {
     }
 
     static boolean popupEnabled(android.content.Context context) {
-        return context.getSharedPreferences(MainActivity.PREFERENCES, 0)
-                .getBoolean(POPUP_PREFERENCE, false);
+        return false;
     }
 
     void popupPreferenceChanged(boolean enabled) {
@@ -86,44 +85,7 @@ final class AutoUpdater {
     }
 
     void checkForUpdates() {
-        if (importantChecking || destroyed) {
-            return;
-        }
-        importantChecking = true;
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                boolean importantAvailable = importantUpdate != null;
-                try {
-                    final UpdateInfo update = loadUpdateInfo(IMPORTANT_VERSION_URL, false);
-                    if (destroyed) return;
-                    if (update.versionCode <= BuildConfig.VERSION_CODE) {
-                        importantUpdate = null;
-                        importantAvailable = false;
-                        return;
-                    }
-                    importantUpdate = update;
-                    importantAvailable = true;
-                    AppLog.i(TAG, "Update available: " + update.versionName + ", asset="
-                            + update.apkAsset);
-                    activity.runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (importantUpdate == update) showUpdatePrompt(update, false);
-                        }
-                    });
-                } catch (Exception error) {
-                    // Startup checks are intentionally silent when the device is offline.
-                    AppLog.w(TAG, "Update check failed", error);
-                } finally {
-                    importantChecking = false;
-                    // The important-version threshold always runs, even with
-                    // optional notices disabled. Never stack a lite notice on it.
-                    if (!importantAvailable && !destroyed && popupEnabled(activity))
-                        checkLiteForUpdates(false, true);
-                }
-            }
-        }, "update-check").start();
+        return;
     }
 
     synchronized String checkLiteForUpdates() {return checkLiteForUpdates(false);}
@@ -133,68 +95,11 @@ final class AutoUpdater {
     }
 
     private synchronized String checkLiteForUpdates(final boolean showResult, final boolean popup) {
-        if (destroyed) return stateResponse(false, "更新服务已关闭");
-        if (downloadActive || "downloading".equals(liteState)) return stateResponse(true, "正在下载更新");
-        if (liteChecking) return stateResponse(true, "正在检查更新");
-        liteUpdate = null;
-        liteChecking = true;
-        liteState = "checking";
-        liteMessage = "正在检查更新…";
-        liteVersionCode = 0;
-        liteVersionName = "";
-        liteArchitectureUpgrade = false;
-        new Thread(new Runnable() {
-            @Override public void run() {
-                try {
-                    final UpdateInfo update = loadUpdateInfo(LITE_VERSION_URL, true);
-                    boolean newer = update.versionCode > BuildConfig.VERSION_CODE;
-                    boolean architectureUpgrade = update.architectureUpgrade
-                            && update.versionCode >= BuildConfig.VERSION_CODE;
-                    liteVersionCode = update.versionCode;
-                    liteVersionName = update.versionName;
-                    liteArchitectureUpgrade = architectureUpgrade;
-                    if (!newer && !architectureUpgrade) {
-                        liteState = "current";
-                        liteMessage = "已是最新版本";
-                        return;
-                    }
-                    liteUpdate = update;
-                    liteState = "available";
-                    liteMessage = architectureUpgrade
-                            ? "可升级到 64 位版本" : "发现新版本 " + update.versionName;
-                    if (popup) activity.runOnUiThread(() -> {
-                        if (popupEnabled(activity) && importantUpdate == null)
-                            showUpdatePrompt(update, true);
-                    });
-                } catch (Exception error) {
-                    liteState = "error";
-                    liteMessage = "检查失败：" + readableMessage(error);
-                    AppLog.w(TAG, "Lightweight update check failed", error);
-                } finally {
-                    liteChecking = false;
-                    notifyLite(showResult ? liteMessage : null);
-                }
-            }
-        }, "update-lite-check").start();
-        notifyLite();return stateResponse(true, "正在检查更新");
+        return stateResponse(false, "已关闭应用更新");
     }
 
     synchronized String installLiteUpdate() {
-        if (destroyed) return stateResponse(false, "更新服务已关闭");
-        if (downloadActive || "downloading".equals(liteState)) return stateResponse(true, "正在下载更新");
-        final UpdateInfo update = liteUpdate;
-        if (liteChecking || update == null || !("available".equals(liteState) || "ready".equals(liteState)))
-            return stateResponse(false, "请先检查更新");
-        liteState = "downloading";
-        liteMessage = "正在下载更新…";
-        activity.runOnUiThread(new Runnable() {
-            @Override public void run() {
-                if (destroyed || activity.isFinishing()) return;
-                // The system-information page owns confirmation and progress for manual updates.
-                downloadUpdate(update, false);
-            }
-        });
-        return stateResponse(true, liteMessage);
+        return stateResponse(false, "已关闭应用更新");
     }
 
     JSONObject stateJson() {

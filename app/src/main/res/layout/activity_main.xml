@@ -207,7 +207,7 @@
                     android:layout_marginRight="8dp"
                     android:textColor="#74B9FF"
                     android:textStyle="bold"
-                    android:textSize="18sp" />
+                    android:textSize="20sp" />
 
                 <TextView
                     android:id="@+id/channel_name"
@@ -217,7 +217,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:textColor="#FFFFFFFF"
-                    android:textSize="18sp"
+                    android:textSize="20sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -229,7 +229,7 @@
                     android:maxLines="1"
                     android:text="--×-- · --fps"
                     android:textColor="#78FFFFFF"
-                    android:textSize="10sp"
+                    android:textSize="13sp"
                     tools:ignore="HardcodedText" />
             </LinearLayout>
 
@@ -253,7 +253,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:textColor="#B8FFFFFF"
-                    android:textSize="12sp" />
+                    android:textSize="14sp" />
                 <xiao.bu.tv.LoadingSpinnerView
                     android:id="@+id/channel_progress"
                     android:layout_width="16dp"
@@ -272,7 +272,7 @@
                 android:minLines="2"
                 android:lineSpacingExtra="3dp"
                 android:textColor="#E0FFFFFF"
-                android:textSize="12sp"
+                android:textSize="14sp"
                 android:visibility="invisible" />
         </LinearLayout>
 
@@ -342,7 +342,7 @@
                 android:focusable="false"
                 android:contentDescription="展开节目单"
                 android:text="节\n目\n单\n›"
-                android:textSize="13sp"
+                android:textSize="14sp"
                 android:textColor="#DFFFFFFF" />
 
             <View
@@ -374,7 +374,7 @@
                     android:focusable="true"
                     android:text="☆ 收藏"
                     android:textColor="#FFFFFFFF"
-                    android:textSize="14sp" />
+                    android:textSize="15sp" />
 
                 <TextView
                     android:id="@+id/epg_status"
@@ -388,7 +388,7 @@
                     android:paddingBottom="8dp"
                     android:text="正在加载节目单"
                     android:textColor="@color/text_secondary"
-                    android:textSize="13sp"
+                    android:textSize="15sp"
                     tools:ignore="HardcodedText" />
 
                 <LinearLayout
@@ -512,7 +512,7 @@
             android:lineSpacingExtra="3dp"
             android:text="@string/back_navigation_prompt"
             android:textColor="@color/text_primary"
-            android:textSize="16sp" />
+            android:textSize="18sp" />
 
         <Button
             android:id="@+id/back_prompt_ok"
@@ -521,7 +521,7 @@
             android:layout_marginLeft="22dp"
             android:minWidth="92dp"
             android:text="@string/confirm"
-            android:textSize="15sp" />
+            android:textSize="17sp" />
     </LinearLayout>
 
     <xiao.bu.tv.FlyMouseCursorView

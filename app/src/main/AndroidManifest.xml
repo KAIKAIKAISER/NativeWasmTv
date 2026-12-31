@@ -43,20 +43,16 @@
     <application
         android:name=".NtvApplication"
         android:allowBackup="false"
-        android:banner="@drawable/tv_banner"
         android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:largeHeap="true"
-        android:resizeableActivity="true"
-        android:theme="@style/AppTheme">
+        android:theme="@style/AppTheme"
+        tools:ignore="MissingTvBanner">
         <activity
             android:name=".MainActivity"
-            android:banner="@drawable/tv_banner"
             android:configChanges="keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|density|uiMode"
             android:launchMode="singleTask"
-            android:resizeableActivity="true"
-            android:screenOrientation="@integer/main_activity_screen_orientation">
+            android:screenOrientation="landscape">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -66,14 +62,14 @@
 
         <activity
             android:name=".LegacyWebActivity"
-            android:enabled="@bool/legacy_web_activity_enabled"
+            android:enabled="true"
             android:process=":web_browser"
             android:taskAffinity="${applicationId}.web"
             android:launchMode="singleTask"
             android:excludeFromRecents="true"
             android:exported="false"
             android:configChanges="keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|density|uiMode"
-            android:screenOrientation="@integer/main_activity_screen_orientation" />
+            android:screenOrientation="landscape" />
         <service android:name=".LegacyWebGuardService" android:exported="false" />
         <service android:name=".LegacyWebCacheService" android:process=":web_browser" android:exported="false" />
 
@@ -81,7 +77,6 @@
             android:name=".ManagementActivity"
             android:configChanges="keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|density|uiMode"
             android:exported="false"
-            android:resizeableActivity="true"
             android:theme="@style/ManagementTheme" />
 
         <receiver

@@ -1865,7 +1865,6 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         root.requestFocus();
         autoUpdater = new AutoUpdater(this);
         autoUpdater.setLiteListener(()->{if(!isFinishing())tvUiMenu.refresh();});
-        deferStartupMaintenance("update-check", () -> autoUpdater.checkForUpdates());
         deferStartupMaintenance("plugin-update-check", () -> new Thread(() -> {
             try { CjsPluginRuntime.checkInstalledOnce(); }
             catch (Exception error) { AppLog.w(TAG, "Startup plugin update failed; retaining local plugins", error); }
@@ -2221,9 +2220,12 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
                 showChannelMenu(position);
                 requireGroupPassword(position, -1, false, () -> enterChannelColumn());
-                // Restore group ownership after refreshing the channel column.
-                groupList.requestFocusFromTouch();groupList.requestFocus();
-                groupAdapter.notifyDataSetChanged();channelAdapter.notifyDataSetChanged();
+                if (!canBrowseGroupChannels(position)) {
+                    groupList.requestFocusFromTouch();
+                    groupList.requestFocus();
+                }
+                groupAdapter.notifyDataSetChanged();
+                channelAdapter.notifyDataSetChanged();
             }
         });
         // ListView can report its old selection while a hidden panel is opening
@@ -5689,15 +5691,10 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         }
         final boolean updateCjsPlugin = request.optBoolean("updateCjsPlugin", false);
         if (request.has("updatePopupEnabled")) {
-            final boolean enabled=request.getBoolean("updatePopupEnabled");
             getSharedPreferences(PREFERENCES,MODE_PRIVATE).edit()
-                    .putBoolean(AutoUpdater.POPUP_PREFERENCE,enabled).apply();
+                    .putBoolean(AutoUpdater.POPUP_PREFERENCE,false).apply();
             runOnUiThread(() -> {
-                if(autoUpdater==null)return;
-                autoUpdater.popupPreferenceChanged(enabled);
-                if(enabled)deferStartupMaintenance("optional-update-check",()->{
-                    if(autoUpdater!=null&&AutoUpdater.popupEnabled(MainActivity.this))autoUpdater.checkForUpdates();
-                });
+                if(autoUpdater!=null)autoUpdater.popupPreferenceChanged(false);
             });
         }
         if (request.has("dnsMode")) {
@@ -12867,7 +12864,7 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         }
         int shortSide = Math.min(viewportWidth, viewportHeight);
         float textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
-                11f * effectiveUiScale, getResources().getDisplayMetrics());
+                13f * effectiveUiScale, getResources().getDisplayMetrics());
         videoClock.setMaxWidth(Integer.MAX_VALUE);
         videoClock.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx);
         if (networkSpeedOverlay != null) {
@@ -14309,6 +14306,11 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
                 ? group.channels : LOCKED_GROUP_CHANNELS;
         int[] displayed = displayedChannelLocation();
         boolean resetPosition = opening || !groupNavigationKey(group).equals(navigationGroupKey);
+        if (resetPosition) {
+            epgExpanded = false;
+            epgNavigationActive = false;
+            setEpgColumnVisible(false);
+        }
         int playingIndex = playingChannelInMenu(group, visibleChannels, displayed);
         BrowseCursor remembered = resetPosition ? null : channelCursors.get(groupNavigationKey(group));
         final int selectedIndex = visibleChannels.length == 0 ? -1 : remembered != null
@@ -14342,6 +14344,7 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
             if (anchorRevision == channelMenuAnchorRevision && navigation == channelNavigationGeneration
                     && navigationChannels == visibleChannels && navigationGroupKey.equals(groupNavigationKey(group))
                     && channelListPanel.getVisibility() == View.VISIBLE
+                    && !channelPanelTouching
                     && channelList.getCheckedItemPosition() == selectedIndex)
                 channelList.setSelectionFromTop(selectedIndex, 0);
         });
@@ -14527,29 +14530,7 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
             @Override
             public boolean onHover(View view, MotionEvent event) {
                 updatePanelHoverState(event);
-                if (event.getActionMasked() == MotionEvent.ACTION_HOVER_MOVE) {
-                    int position = channelList.pointToPosition(
-                            (int) event.getX(), (int) event.getY());
-                    if (position != AdapterView.INVALID_POSITION
-                            && (position != channelList.getCheckedItemPosition()
-                            || position != channelList.getSelectedItemPosition())) {
-                        // Move the native focus selector together with the checked
-                        // row, preserving its current top instead of jumping the list.
-                        View row = channelList.getChildAt(
-                                position - channelList.getFirstVisiblePosition());
-                        int rowTop = row == null ? 0 : row.getTop();
-                        channelList.setItemChecked(position, true);
-                        showEpgForBrowsingChannel(position);
-                        updateFavoriteButton();
-                        // setItemChecked remembers the old selection's top. Apply
-                        // the new anchor last so that sync cannot move this row.
-                        if (row != null) {
-                            channelList.setSelectionFromTop(position,
-                                    rowTop - channelList.getPaddingTop());
-                        }
-                    }
-                }
-                // Do not let ListView's native hover handler move selection either.
+                // Consume hover so ListView/fly-mouse cannot jump selection or trigger reflow.
                 return true;
             }
         });
@@ -14649,9 +14630,9 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
             // Legacy fonts/minimums can keep their baseline size at small presets.
             float textDensity = Math.max(getResources().getDisplayMetrics().scaledDensity,
                     density * getResources().getConfiguration().fontScale);
-            return (int)Math.ceil(14f * textDensity * 5f + 101f * density);
+            return (int)Math.ceil(16f * textDensity * 5f + 101f * density);
         }
-        Paint paint = columnPaint(14f);
+        Paint paint = columnPaint(16f);
         float titleCapacity = paint.measureText("频道分组八字名称");
         float widest = paint.measureText("频道分类名");
         int widestCount = 1;
@@ -14659,7 +14640,7 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
             widest = Math.max(widest, paint.measureText(group.displayTitle));
             widestCount = Math.max(widestCount, group.channels.length);
         }
-        Paint countPaint = columnPaint(11f);
+        Paint countPaint = columnPaint(12f);
         int countWidth = Math.max(Math.round(28f * density),
                 (int) Math.ceil(countPaint.measureText(String.valueOf(widestCount)))
                         + Math.round(12f * density));
@@ -14675,9 +14656,9 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         int controls=epgShowFavorite?111:77;
         // Match the compact controls and the same catalog-wide title cap as all themes.
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.ICE_CREAM_SANDWICH_MR1) {
-            return logoSpace+Math.round((14f * effectiveUiScale * ChannelNameWidth.MAX_CHARS + controls) * density);
+            return logoSpace+Math.round((16f * effectiveUiScale * ChannelNameWidth.MAX_CHARS + controls) * density);
         }
-        Paint paint=columnPaint(14f);
+        Paint paint=columnPaint(16f);
         return logoSpace+Math.max(Math.round(180f*density),
                 (int)Math.ceil(ChannelNameWidth.pixels(paint))+Math.round(controls*density));
     }
@@ -14688,10 +14669,10 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.ICE_CREAM_SANDWICH_MR1) {
             return Math.round((440f+(epgDateList.getVisibility()==View.VISIBLE?68f:0))*density);
         }
-        Paint statusPaint = columnPaint(13f);
+        Paint statusPaint = columnPaint(15f);
         float widest = epgStatus == null || epgStatus.getText() == null ? 0f
                 : statusPaint.measureText(epgStatus.getText().toString());
-        Paint titlePaint = columnPaint(14f);
+        Paint titlePaint = columnPaint(16f);
         if (epgAdapter != null) {
             for (int index = 0; index < epgAdapter.getCount(); index++) {
                 EpgManager.Program program = epgAdapter.getItem(index);
@@ -17737,6 +17718,7 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         int selected=channelList.getSelectedItemPosition();if(selected<0)selected=channelList.getCheckedItemPosition();
         int next=channelPager.moveWrapping(channelList,channels.length,Math.max(0,selected),offset,navigationRowHeight(channelList));
         if(next<0)return;
+        if(canOpenBrowsingEpg())epgExpanded=true;
         channelAdapter.setSelectedIndex(next);showEpgForBrowsingChannel(next);updateFavoriteButton();rememberChannelCursor();
     }
 
@@ -18908,6 +18890,11 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
                         epgExpanded = false;
                         showEpgForBrowsingChannel(channelList.getSelectedItemPosition());
                     } else if (channelList.hasFocus()) {
+                        if (epgExpanded) {
+                            rememberEpgCursor();
+                            epgExpanded = false;
+                            showEpgForBrowsingChannel(browsingChannelPosition());
+                        }
                         setFavoriteActionFocused(false);
                         restoreGroupListPosition(true);
                     }
