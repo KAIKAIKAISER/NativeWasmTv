@@ -17,7 +17,7 @@
         android:layout_height="wrap_content"
         android:duplicateParentState="true"
         android:textColor="@color/epg_program_time_text"
-        android:textSize="13sp" />
+        android:textSize="11sp" />
 
     <TextView
         android:id="@+id/epg_program_title"
@@ -29,5 +29,5 @@
         android:maxLines="2"
         android:textColor="@color/epg_program_title_text"
         android:textStyle="bold"
-        android:textSize="16sp" />
+        android:textSize="14sp" />
 </LinearLayout>

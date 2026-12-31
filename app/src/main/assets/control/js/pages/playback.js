@@ -153,11 +153,11 @@ function renderPageState() {
   document.getElementById("autoSwitchSourceSeconds").value = String(
     s.autoSwitchSourceSeconds == null ? (s.autoSwitchSource === true ? 5 : 0) : s.autoSwitchSourceSeconds);
   renderSiteQualities();
-  var presets = { small: 80, slightly_small: 90, standard: 100, large: 125, extra_large: 150, extra_extra_large: 200 };
+  var presets = { auto: 100, small: 80, slightly_small: 90, standard: 100, large: 125, extra_large: 150, extra_extra_large: 200 };
   var uiScaleInput = document.getElementById("uiScaleMode");
   var slider = document.getElementById("uiScalePercent");
   if (!uiScaleEditing && document.activeElement !== slider && document.activeElement !== uiScaleInput) {
-    uiScaleInput.value = presets[s.uiScaleMode] ? s.uiScaleMode : Number(s.uiScaleMode) ? "custom" : "standard";
+    uiScaleInput.value = presets[s.uiScaleMode] ? s.uiScaleMode : Number(s.uiScaleMode) ? "custom" : "auto";
     slider.value = String(presets[s.uiScaleMode] || Number(s.uiScaleMode) || 100);
     document.getElementById("uiScalePercentValue").textContent = slider.value + "%";
     document.getElementById("uiScaleCustomControls").style.display = uiScaleInput.value === "custom" ? "block" : "none";

@@ -1206,7 +1206,7 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
     private volatile String rtspTransport;
     private volatile boolean h264SpsCompatibility;
     private volatile String videoScaleMode;
-    private volatile String uiScaleMode = UI_SCALE_STANDARD;
+    private volatile String uiScaleMode = UI_SCALE_AUTO;
     // Adjacent preparation paused: optimize and measure cold navigation first.
     private static final boolean CHANNEL_NETWORK_WARMUP_ENABLED=false;
     private ChannelNetworkWarmup channelNetworkWarmup;
@@ -1709,10 +1709,16 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         h264SpsCompatibility = preferences.getBoolean(H264_SPS_COMPATIBILITY, true);
         videoScaleMode = sanitizeVideoScaleMode(
                 preferences.getString(VIDEO_SCALE_MODE, VIDEO_SCALE_FIT));
-        uiScaleMode = sanitizeUiScaleMode(
-                preferences.getString(UI_SCALE_MODE, UI_SCALE_STANDARD));
-        if(!uiScaleMode.equals(preferences.getString(UI_SCALE_MODE,"")))
-            preferences.edit().putString(UI_SCALE_MODE,uiScaleMode).apply();
+        if (!preferences.getBoolean("ui_scale_adaptive_v1", false)) {
+            uiScaleMode = UI_SCALE_AUTO;
+            preferences.edit().putString(UI_SCALE_MODE, uiScaleMode)
+                    .putBoolean("ui_scale_adaptive_v1", true).apply();
+        } else {
+            uiScaleMode = sanitizeUiScaleMode(
+                    preferences.getString(UI_SCALE_MODE, UI_SCALE_AUTO));
+            if(!uiScaleMode.equals(preferences.getString(UI_SCALE_MODE,"")))
+                preferences.edit().putString(UI_SCALE_MODE,uiScaleMode).apply();
+        }
         resolutionMode = sanitizeResolutionMode(
                 preferences.getString(RESOLUTION_MODE, RESOLUTION_MODE_HIGH));
         String storedWebViewResolution = preferences.getString(
@@ -3095,11 +3101,11 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         });
     }
     private void showTvUiSizes(){
-        final String[] modes={UI_SCALE_SMALL,UI_SCALE_SLIGHTLY_SMALL,UI_SCALE_STANDARD,UI_SCALE_LARGE,UI_SCALE_EXTRA_LARGE,UI_SCALE_EXTRA_EXTRA_LARGE};
+        final String[] modes={UI_SCALE_AUTO,UI_SCALE_SMALL,UI_SCALE_SLIGHTLY_SMALL,UI_SCALE_STANDARD,UI_SCALE_LARGE,UI_SCALE_EXTRA_LARGE,UI_SCALE_EXTRA_EXTRA_LARGE};
         Bundle b=new Bundle();b.putStringArray("categories",new String[]{"界面大小"});b.putBoolean("focusOptions",true);b.putBoolean("remoteInput",remoteInputMode);
         tvUiMenu.showSubmenu(root,b,new xiao.bu.tv.skin.TvUi.Events(){
             public Bundle options(int category){
-                Bundle choices=new Bundle();choices.putStringArray("items",new String[]{"80%","90%","100%","125%","150%","200%"});
+                Bundle choices=new Bundle();choices.putStringArray("items",new String[]{"自动","80%","90%","100%","125%","150%","200%"});
                 int index=-1;for(int i=0;i<modes.length;i++)if(modes[i].equals(uiScaleMode))index=i;
                 choices.putInt("selected",index);return choices;
             }
@@ -5887,7 +5893,7 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
             });
         }
         if (request.has("uiScaleMode")) {
-            String rawMode = request.optString("uiScaleMode", UI_SCALE_STANDARD);
+            String rawMode = request.optString("uiScaleMode", UI_SCALE_AUTO);
             final String requestedMode = sanitizeUiScaleMode(rawMode);
             if (!requestedMode.equals(rawMode)) {
                 throw new JSONException("界面大小请输入 10–300 的整数百分比");
@@ -11977,14 +11983,15 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
 
     private static String sanitizeUiScaleMode(String mode) {
         if (UiScalePolicy.isCustomPercent(mode)) return mode;
-        if (UI_SCALE_SMALL.equals(mode) || UI_SCALE_SLIGHTLY_SMALL.equals(mode)
+        if (UI_SCALE_AUTO.equals(mode) || UI_SCALE_SMALL.equals(mode)
+                || UI_SCALE_SLIGHTLY_SMALL.equals(mode)
                 || UI_SCALE_STANDARD.equals(mode)
                 || UI_SCALE_LARGE.equals(mode)
                 || UI_SCALE_EXTRA_LARGE.equals(mode)
                 || UI_SCALE_EXTRA_EXTRA_LARGE.equals(mode)) {
             return mode;
         }
-        return UI_SCALE_STANDARD;
+        return UI_SCALE_AUTO;
     }
 
     private static String sanitizeResolutionMode(String mode) {
@@ -12744,8 +12751,12 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
             viewportWidth = metrics.widthPixels;
             viewportHeight = metrics.heightPixels;
         }
+        // Layout already has resource metrics. Querying the real display here can wait for Binder.
+        detectedDisplayInches = estimateDisplayDiagonal(metrics.widthPixels, metrics.heightPixels, metrics);
         float nextScale = UiScalePolicy.resolve(viewportWidth, viewportHeight, uiScaleMode,
-                -1f, metrics.density);
+                detectedDisplayInches, metrics.density, metrics.scaledDensity,
+                isTelevisionDevice(), epgShowLogos);
+        nextScale = calibrateUiScaleForViewport(nextScale, viewportWidth, viewportHeight, metrics);
         boolean viewportChanged = viewportWidth != uiScaleViewportWidth
                 || viewportHeight != uiScaleViewportHeight;
         if (!force && !viewportChanged
@@ -12755,8 +12766,6 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         effectiveUiScale = nextScale;
         uiScaleViewportWidth = viewportWidth;
         uiScaleViewportHeight = viewportHeight;
-        // Layout already has resource metrics. Querying the real display here can wait for Binder.
-        detectedDisplayInches = estimateDisplayDiagonal(metrics.widthPixels, metrics.heightPixels, metrics);
 
         // These overlays are independent from the video and WebView surfaces. Their
         // original dimensions are cached once, so changing a preset is reversible
@@ -12791,9 +12800,74 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         DisplayMetrics metrics=getResources().getDisplayMetrics();
         int w=root!=null&&root.getWidth()>0?root.getWidth():metrics.widthPixels;
         int h=themeHeight();
-        float automatic=UiScalePolicy.resolve(w,h,UI_SCALE_AUTO,-1f,metrics.density);
-        float selected=UiScalePolicy.resolve(w,h,uiScaleMode,-1f,metrics.density);
-        return Math.max(.25f,Math.min(w/960f,h/540f))*selected/automatic;
+        boolean tv=isTelevisionDevice();
+        float automatic=UiScalePolicy.resolve(w,h,UI_SCALE_AUTO,-1f,metrics.density,metrics.scaledDensity,tv,epgShowLogos);
+        float selected=UiScalePolicy.resolve(w,h,uiScaleMode,-1f,metrics.density,metrics.scaledDensity,tv,epgShowLogos);
+        return Math.max(.25f,Math.min(w/960f,h/540f))*selected/Math.max(.1f,automatic);
+    }
+
+    private float calibrateUiScaleForViewport(float candidateScale, int viewportWidth,
+            int viewportHeight, DisplayMetrics metrics) {
+        if (viewportWidth <= 0 || viewportHeight <= 0 || candidateScale <= 0f) {
+            return candidateScale;
+        }
+        boolean autoMode = UI_SCALE_AUTO.equals(uiScaleMode);
+        float density = Math.max(.1f, metrics.density);
+        float scale = candidateScale;
+
+        // Ensure enough vertical rows fit inside the panel height.
+        float minRows = autoMode ? 10f : 8f;
+        float rowPitchPx = 50f * density * scale;
+        float availableHeight = Math.max(1f, viewportHeight - 16f * density * scale);
+        if (rowPitchPx * minRows > availableHeight) {
+            scale *= availableHeight / (rowPitchPx * minRows);
+        }
+
+        if (Build.VERSION.SDK_INT > Build.VERSION_CODES.ICE_CREAM_SANDWICH_MR1) {
+            float textScale = scale;
+            columnMeasurePaint.setTextSize(TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP, 14f * textScale, metrics));
+            float titleCapacity = columnMeasurePaint.measureText("频道分组八字名称");
+            float widestGroup = columnMeasurePaint.measureText("频道分类名");
+            int widestCount = 1;
+            if (ChannelCatalog.GROUPS != null) {
+                for (ChannelCatalog.Group group : ChannelCatalog.GROUPS) {
+                    if (group == null) continue;
+                    widestGroup = Math.max(widestGroup, columnMeasurePaint.measureText(group.displayTitle));
+                    widestCount = Math.max(widestCount, group.channels.length);
+                }
+            }
+            float clampedGroupText = Math.min(titleCapacity, widestGroup);
+            float channelSampleText = columnMeasurePaint.measureText("央视频道高清节目");
+            float epgSampleText = columnMeasurePaint.measureText("今日节目单预告内容展示");
+
+            columnMeasurePaint.setTextSize(TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP, 11f * textScale, metrics));
+            float countTextWidth = columnMeasurePaint.measureText(String.valueOf(widestCount));
+            float scaledDensityPx = density * textScale;
+            float groupWidth = clampedGroupText
+                    + Math.max(28f * scaledDensityPx, countTextWidth + 12f * scaledDensityPx)
+                    + 65f * scaledDensityPx;
+            float channelMinWidth = (epgShowLogos ? 64f : 0f) * scaledDensityPx
+                    + (epgShowFavorite ? 111f : 77f) * scaledDensityPx
+                    + channelSampleText;
+            float fixedWidth = 46f * scaledDensityPx;
+            float twoColWidth = groupWidth + channelMinWidth + fixedWidth;
+            float twoColBudget = viewportWidth * (autoMode ? .60f : .82f);
+            if (twoColWidth > twoColBudget && twoColWidth > 0f) {
+                scale = Math.min(scale, textScale * (twoColBudget / twoColWidth));
+            }
+
+            float epgMinWidth = Math.max(220f * scaledDensityPx,
+                    epgSampleText + 24f * scaledDensityPx);
+            float threeColWidth = twoColWidth + epgMinWidth;
+            float threeColBudget = viewportWidth * .94f;
+            if (threeColWidth > threeColBudget && threeColWidth > 0f) {
+                scale = Math.min(scale, textScale * (threeColBudget / threeColWidth));
+            }
+        }
+        scale = Math.max(.50f, scale);
+        return Math.round(scale * 100f) / 100f;
     }
     @Override public int themeHeight() {
         return root!=null&&root.getHeight()>0?root.getHeight():getResources().getDisplayMetrics().heightPixels;
@@ -12864,7 +12938,7 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         }
         int shortSide = Math.min(viewportWidth, viewportHeight);
         float textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
-                13f * effectiveUiScale, getResources().getDisplayMetrics());
+                12f * effectiveUiScale, getResources().getDisplayMetrics());
         videoClock.setMaxWidth(Integer.MAX_VALUE);
         videoClock.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx);
         if (networkSpeedOverlay != null) {
@@ -14253,6 +14327,7 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         // WebSourceView raises itself while a page is active. Raise the channel menu again
         // so the remote OK key remains usable on both video and WebView channels.
         channelListPanel.bringToFront();
+        refreshUiScaleForViewport(root.getWidth(), root.getHeight(), false);
         updateChannelPanelWidth();
         ensureFlyMouseOnTop();
         int[] displayed = displayedChannelLocation();
@@ -14575,9 +14650,12 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
             int fixedWidth = channelPanelFixedWidth();
             int panelWidth = Math.min(maximumPanelWidth,
                     groupDesired + channelDesired + fixedWidth);
-            int[] widths = fitTwoColumns(Math.max(2, panelWidth - fixedWidth),
+            int available = Math.max(2, panelWidth - fixedWidth);
+            int groupMin = Math.min(groupDesired, Math.max(1, Math.round(available * 0.34f)));
+            int channelMin = Math.min(channelDesired, Math.max(1, Math.round(available * 0.56f)));
+            int[] widths = fitTwoColumns(available,
                     groupDesired, channelDesired,
-                    groupDesired, Math.round(180f * density));
+                    groupMin, channelMin);
             setExactWidth(groupList, widths[0]);
             setExactWidth(channelList, widths[1]);
             setPanelWidth(panelWidth);
@@ -14589,9 +14667,9 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         int panelWidth = Math.min(maximumPanelWidth, desiredPanelWidth);
         int availableColumns = Math.max(3, panelWidth - fixedWidth);
 
-        int groupMinimum = groupDesired;
-        int channelMinimum = Math.round(180f * density);
-        int epgMinimum = Math.round(220f * density);
+        int groupMinimum = Math.min(groupDesired, Math.max(1, Math.round(availableColumns * 0.24f)));
+        int channelMinimum = Math.min(channelDesired, Math.max(1, Math.round(availableColumns * 0.38f)));
+        int epgMinimum = Math.min(epgDesired, Math.max(1, Math.round(availableColumns * 0.30f)));
         int[] widths = fitChannelColumns(availableColumns,
                 groupDesired, channelDesired, epgDesired,
                 groupMinimum, channelMinimum, epgMinimum);
@@ -14630,9 +14708,9 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
             // Legacy fonts/minimums can keep their baseline size at small presets.
             float textDensity = Math.max(getResources().getDisplayMetrics().scaledDensity,
                     density * getResources().getConfiguration().fontScale);
-            return (int)Math.ceil(16f * textDensity * 5f + 101f * density);
+            return (int)Math.ceil(14f * textDensity * 5f + 101f * density);
         }
-        Paint paint = columnPaint(16f);
+        Paint paint = columnPaint(14f);
         float titleCapacity = paint.measureText("频道分组八字名称");
         float widest = paint.measureText("频道分类名");
         int widestCount = 1;
@@ -14640,7 +14718,7 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
             widest = Math.max(widest, paint.measureText(group.displayTitle));
             widestCount = Math.max(widestCount, group.channels.length);
         }
-        Paint countPaint = columnPaint(12f);
+        Paint countPaint = columnPaint(11f);
         int countWidth = Math.max(Math.round(28f * density),
                 (int) Math.ceil(countPaint.measureText(String.valueOf(widestCount)))
                         + Math.round(12f * density));
@@ -14656,9 +14734,9 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         int controls=epgShowFavorite?111:77;
         // Match the compact controls and the same catalog-wide title cap as all themes.
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.ICE_CREAM_SANDWICH_MR1) {
-            return logoSpace+Math.round((16f * effectiveUiScale * ChannelNameWidth.MAX_CHARS + controls) * density);
+            return logoSpace+Math.round((14f * effectiveUiScale * ChannelNameWidth.MAX_CHARS + controls) * density);
         }
-        Paint paint=columnPaint(16f);
+        Paint paint=columnPaint(14f);
         return logoSpace+Math.max(Math.round(180f*density),
                 (int)Math.ceil(ChannelNameWidth.pixels(paint))+Math.round(controls*density));
     }
@@ -14669,10 +14747,10 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.ICE_CREAM_SANDWICH_MR1) {
             return Math.round((440f+(epgDateList.getVisibility()==View.VISIBLE?68f:0))*density);
         }
-        Paint statusPaint = columnPaint(15f);
+        Paint statusPaint = columnPaint(13f);
         float widest = epgStatus == null || epgStatus.getText() == null ? 0f
                 : statusPaint.measureText(epgStatus.getText().toString());
-        Paint titlePaint = columnPaint(16f);
+        Paint titlePaint = columnPaint(14f);
         if (epgAdapter != null) {
             for (int index = 0; index < epgAdapter.getCount(); index++) {
                 EpgManager.Program program = epgAdapter.getItem(index);
