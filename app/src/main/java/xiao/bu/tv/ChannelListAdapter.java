@@ -17,6 +17,7 @@ final class ChannelListAdapter extends BaseAdapter implements xiao.bu.tv.skin.Sh
 
     private final LayoutInflater inflater;
     private final UiScaleHelper uiScaleHelper;
+    private final java.util.ArrayDeque<View> prewarmedRows = new java.util.ArrayDeque<View>();
     private float uiScale = 1f;
     private ChannelCatalog.Group[] groups = ChannelCatalog.GROUPS;
     private Channel[] channels = ChannelCatalog.CCTV_CHANNELS;
@@ -36,7 +37,37 @@ final class ChannelListAdapter extends BaseAdapter implements xiao.bu.tv.skin.Sh
     private ChannelLogoLoader logos;
     public float leadingWidth(){return showLogos?64f:0f;}
     void setShowLogos(boolean enabled){if(showLogos==enabled)return;showLogos=enabled;if(!enabled&&logos!=null)logos.cancelPending();notifyDataSetChanged();}
-    void close(){if(logos!=null)logos.close();}
+    void close(){prewarmedRows.clear();if(logos!=null)logos.close();}
+
+    boolean prewarmOneRow(ViewGroup parent, boolean groupRow, int limit) {
+        if (parent == null || TvUiPlugin.current() != null || TvUiPlugin.provider() != null
+                || prewarmedRows.size() >= limit) {
+            return false;
+        }
+        View row = inflateClassicRow(groupRow, parent);
+        ViewHolder holder = (ViewHolder) row.getTag();
+        uiScaleHelper.apply(row, uiScale);
+        holder.themeScale = uiScale;
+        prewarmedRows.addLast(row);
+        return prewarmedRows.size() < limit;
+    }
+
+    private View inflateClassicRow(boolean groupRow, ViewGroup parent) {
+        View row = inflater.inflate(groupRow ? R.layout.item_channel_group : R.layout.item_channel,
+                parent, false);
+        ViewHolder holder = new ViewHolder();
+        holder.groupRow = groupRow;
+        holder.themeRevision = TvUiPlugin.revision();
+        holder.number = (TextView) row.findViewById(R.id.channel_number);
+        holder.name = (TextView) row.findViewById(R.id.channel_item_name);
+        holder.count = (TextView) row.findViewById(R.id.channel_group_count);
+        holder.groupFavorite = (ImageView) row.findViewById(R.id.channel_group_favorite_icon);
+        holder.favorite = (ImageView) row.findViewById(R.id.channel_item_favorite);
+        holder.program = (TextView) row.findViewById(R.id.channel_item_program);
+        holder.logo = (ImageView) row.findViewById(R.id.channel_item_logo);
+        row.setTag(holder);
+        return row;
+    }
     void setLogosActive(boolean active){if(logosActive==active)return;logosActive=active;if(!active&&logos!=null)logos.cancelVisible();if(active)notifyDataSetChanged();}
     void prepareLogos(int group, int selected) {
         if (!showLogos || epgManager != null && epgManager.isLoading()) return;
@@ -220,6 +251,9 @@ final class ChannelListAdapter extends BaseAdapter implements xiao.bu.tv.skin.Sh
         }
         final boolean groupRow = item instanceof ChannelCatalog.Group;
         if(TvUiPlugin.current()!=null){try{View row=pluginRow(position,convertView,item);healthStyle(row,item);return row;}catch(RuntimeException|LinkageError failure){TvUiPlugin.rejectRenderer(inflater.getContext(),failure);convertView=null;}}
+        if (convertView == null && !prewarmedRows.isEmpty()) {
+            convertView = prewarmedRows.pollFirst();
+        }
         ViewHolder holder;
         boolean favoriteFocused = !groupRow && parent.hasFocus() && position == favoriteFocusIndex;
         // A recycled row can survive an adapter or group/channel mode change.
@@ -229,21 +263,25 @@ final class ChannelListAdapter extends BaseAdapter implements xiao.bu.tv.skin.Sh
         if (recycled == null || recycled.groupRow != groupRow
                 || recycled.themeRevision != TvUiPlugin.revision()) {
             xiao.bu.tv.skin.TvUi renderer=TvUiPlugin.provider();
-            convertView = renderer==null?inflater.inflate(groupRow?R.layout.item_channel_group:R.layout.item_channel,parent,false)
-                    :renderer.create(parent.getContext(),groupRow?"group-row":"channel-row",new android.os.Bundle(),new View[]{parent},null);
-            holder = new ViewHolder();
-            holder.groupRow = groupRow;
-            holder.themeRevision = TvUiPlugin.revision();
-            holder.number = (TextView) convertView.findViewById(R.id.channel_number);
-            holder.name = (TextView) convertView.findViewById(R.id.channel_item_name);
-            holder.count = (TextView) convertView.findViewById(R.id.channel_group_count);
-            holder.groupFavorite = (ImageView) convertView.findViewById(
-                    R.id.channel_group_favorite_icon);
-            holder.favorite = (ImageView) convertView.findViewById(
-                    R.id.channel_item_favorite);
-            holder.program = (TextView) convertView.findViewById(R.id.channel_item_program);
-            holder.logo = (ImageView) convertView.findViewById(R.id.channel_item_logo);
-            convertView.setTag(holder);
+            if (renderer == null) {
+                convertView = inflateClassicRow(groupRow, parent);
+                holder = (ViewHolder) convertView.getTag();
+            } else {
+                convertView = renderer.create(parent.getContext(),groupRow?"group-row":"channel-row",new android.os.Bundle(),new View[]{parent},null);
+                holder = new ViewHolder();
+                holder.groupRow = groupRow;
+                holder.themeRevision = TvUiPlugin.revision();
+                holder.number = (TextView) convertView.findViewById(R.id.channel_number);
+                holder.name = (TextView) convertView.findViewById(R.id.channel_item_name);
+                holder.count = (TextView) convertView.findViewById(R.id.channel_group_count);
+                holder.groupFavorite = (ImageView) convertView.findViewById(
+                        R.id.channel_group_favorite_icon);
+                holder.favorite = (ImageView) convertView.findViewById(
+                        R.id.channel_item_favorite);
+                holder.program = (TextView) convertView.findViewById(R.id.channel_item_program);
+                holder.logo = (ImageView) convertView.findViewById(R.id.channel_item_logo);
+                convertView.setTag(holder);
+            }
         } else {
             holder = (ViewHolder) convertView.getTag();
         }

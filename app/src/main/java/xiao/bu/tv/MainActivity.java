@@ -1331,6 +1331,10 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
     private final LinkedHashSet<String> favoriteChannelKeys =
             new LinkedHashSet<String>();
     private final Paint columnMeasurePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int cachedGroupWidthCatalog = -1;
+    private float cachedGroupWidthDensity = -1f;
+    private int cachedGroupColumnWidth;
+    private Runnable channelPanelPrewarmRunnable;
     private boolean favoriteActionFocused;
     private boolean suppressChannelItemClick;
     private int channelConfirmKey=-1,channelConfirmGroup=-1,channelConfirmPosition=-1;
@@ -1845,7 +1849,7 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         jarChannelRuntime = new JarChannelRuntime(this, (FrameLayout) root);
         jarChannelRuntime.configure(webViewResolution, webViewPageScale);
         cjsSiteResolver = new CjsSiteResolver(this);
-        deferStartupMaintenance("channel-panel", () -> ensureChannelPanelInitialized());
+        deferStartupMaintenance("channel-panel", this::prewarmChannelPanelIdle);
 
         videoView = (DirectVideoView) findViewById(R.id.video_surface);
         audioArtwork = (AudioArtworkView) findViewById(R.id.audio_artwork);
@@ -6783,6 +6787,12 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
                 if (channelListPanel.getVisibility() == View.VISIBLE) {
                     int[] displayed = displayedChannelLocation();
                     showChannelMenu(displayed[0] >= 0 ? displayed[0] : ChannelCatalog.firstPlayableGroupIndex());
+                } else if (UI_SCALE_AUTO.equals(uiScaleMode) && root != null) {
+                    root.post(() -> {
+                        if (!isFinishing() && !startupMaintenanceDestroyed) {
+                            refreshUiScaleForViewport(root.getWidth(), root.getHeight(), false);
+                        }
+                    });
                 }
                 refreshEpg();
                 prepareChannelLogos();
@@ -14306,6 +14316,7 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         gestureReboundAnimating=false;
         resetPlaybackLayerImmediately();
         playbackGestureTracking=false;playbackGestureEdgeBlocked=false;
+        cancelChannelPanelPrewarm();
         cancelPendingChannelListSelection();
         ensureChannelPanelInitialized();
         final int navigationGeneration=++channelNavigationGeneration;
@@ -14327,8 +14338,6 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
         // WebSourceView raises itself while a page is active. Raise the channel menu again
         // so the remote OK key remains usable on both video and WebView channels.
         channelListPanel.bringToFront();
-        refreshUiScaleForViewport(root.getWidth(), root.getHeight(), false);
-        updateChannelPanelWidth();
         ensureFlyMouseOnTop();
         int[] displayed = displayedChannelLocation();
         final int menuGroup = displayed[0] >= 0 ? displayed[0] : ChannelCatalog.firstPlayableGroupIndex();
@@ -14701,6 +14710,12 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
     }
 
     private int desiredGroupColumnWidth(float density) {
+        if (cachedGroupWidthCatalog == catalogGeneration
+                && Math.abs(cachedGroupWidthDensity - density) < 0.001f
+                && cachedGroupColumnWidth > 0) {
+            return cachedGroupColumnWidth;
+        }
+        int result;
         // Some Android 4.0 vendor builds can stall in Paint.native_measureText while
         // the system font is initialized. This method runs synchronously from
         // onCreate, so reserve five characters without measuring the legacy font.
@@ -14708,25 +14723,82 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
             // Legacy fonts/minimums can keep their baseline size at small presets.
             float textDensity = Math.max(getResources().getDisplayMetrics().scaledDensity,
                     density * getResources().getConfiguration().fontScale);
-            return (int)Math.ceil(14f * textDensity * 5f + 101f * density);
+            result = (int)Math.ceil(14f * textDensity * 5f + 101f * density);
+        } else {
+            Paint paint = columnPaint(14f);
+            float titleCapacity = paint.measureText("频道分组八字名称");
+            float widest = paint.measureText("频道分类名");
+            int widestCount = 1;
+            for (ChannelCatalog.Group group : ChannelCatalog.GROUPS) {
+                widest = Math.max(widest, paint.measureText(group.displayTitle));
+                widestCount = Math.max(widestCount, group.channels.length);
+            }
+            Paint countPaint = columnPaint(11f);
+            int countWidth = Math.max(Math.round(28f * density),
+                    (int) Math.ceil(countPaint.measureText(String.valueOf(widestCount)))
+                            + Math.round(12f * density));
+            // Row insets round independently at small UI scales.
+            int chrome = (int)Math.ceil(65f * density);
+            result = clamp((int) Math.ceil(widest) + countWidth + chrome,
+                    Math.round(120f * density),
+                    (int) Math.ceil(titleCapacity) + countWidth + chrome);
         }
-        Paint paint = columnPaint(14f);
-        float titleCapacity = paint.measureText("频道分组八字名称");
-        float widest = paint.measureText("频道分类名");
-        int widestCount = 1;
-        for (ChannelCatalog.Group group : ChannelCatalog.GROUPS) {
-            widest = Math.max(widest, paint.measureText(group.displayTitle));
-            widestCount = Math.max(widestCount, group.channels.length);
+        cachedGroupWidthCatalog = catalogGeneration;
+        cachedGroupWidthDensity = density;
+        cachedGroupColumnWidth = result;
+        return result;
+    }
+
+    private void prewarmChannelPanelIdle() {
+        if (isFinishing() || startupMaintenanceDestroyed) return;
+        ensureChannelPanelInitialized();
+        if (channelListPanel == null || channelListPanel.getVisibility() == View.VISIBLE
+                || TvUiPlugin.current() != null) {
+            return;
         }
-        Paint countPaint = columnPaint(11f);
-        int countWidth = Math.max(Math.round(28f * density),
-                (int) Math.ceil(countPaint.measureText(String.valueOf(widestCount)))
-                        + Math.round(12f * density));
-        // Row insets round independently at small UI scales.
-        int chrome = (int)Math.ceil(65f * density);
-        return clamp((int) Math.ceil(widest) + countWidth + chrome,
-                Math.round(120f * density),
-                (int) Math.ceil(titleCapacity) + countWidth + chrome);
+        float density = effectiveUiDensity();
+        desiredGroupColumnWidth(density);
+        desiredChannelColumnWidth(density);
+        cancelChannelPanelPrewarm();
+        channelPanelPrewarmRunnable = new Runnable() {
+            private boolean warmingGroups = true;
+
+            @Override
+            public void run() {
+                if (isFinishing() || startupMaintenanceDestroyed
+                        || channelListPanel == null
+                        || channelListPanel.getVisibility() == View.VISIBLE
+                        || TvUiPlugin.current() != null) {
+                    channelPanelPrewarmRunnable = null;
+                    return;
+                }
+                boolean more;
+                if (warmingGroups) {
+                    more = groupAdapter != null && groupAdapter.prewarmOneRow(groupList, true, 12);
+                    if (!more) {
+                        warmingGroups = false;
+                        more = channelAdapter != null && channelAdapter.prewarmOneRow(channelList, false, 12);
+                    }
+                } else {
+                    more = channelAdapter != null && channelAdapter.prewarmOneRow(channelList, false, 12);
+                }
+                if (more && root != null) {
+                    root.postDelayed(this, 40L);
+                } else {
+                    channelPanelPrewarmRunnable = null;
+                }
+            }
+        };
+        if (root != null) {
+            root.postDelayed(channelPanelPrewarmRunnable, 40L);
+        }
+    }
+
+    private void cancelChannelPanelPrewarm() {
+        if (channelPanelPrewarmRunnable != null && root != null) {
+            root.removeCallbacks(channelPanelPrewarmRunnable);
+        }
+        channelPanelPrewarmRunnable = null;
     }
 
     private int desiredChannelColumnWidth(float density) {
@@ -19559,6 +19631,7 @@ public final class MainActivity extends Activity implements TvUiPlugin.Listener,
     @Override
     protected void onDestroy() {
         startupMaintenanceDestroyed=true;
+        cancelChannelPanelPrewarm();
         if(root!=null)root.removeCallbacks(startManagementServerTask);
         if(channelAdapter!=null)channelAdapter.close();
         if(groupAdapter!=null)groupAdapter.close();
